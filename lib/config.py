@@ -1,4 +1,5 @@
 import json
+import math
 import os
 
 # Outside the add-in folder so calibration survives App Store updates/reinstalls.
@@ -11,18 +12,43 @@ _DEFAULTS = {
 }
 
 
+def is_valid_positive_number(val) -> bool:
+    return (
+        isinstance(val, (int, float))
+        and not isinstance(val, bool)
+        and math.isfinite(val)
+        and val > 0
+    )
+
+
+def parse_positive_mm(text: str):
+    """Parse a user-entered positive finite millimeter value, or None if invalid."""
+    if text is None:
+        return None
+    try:
+        val = float(str(text).strip())
+    except (ValueError, TypeError):
+        return None
+    return val if is_valid_positive_number(val) else None
+
+
 def load() -> dict:
     if os.path.exists(_CONFIG_PATH):
-        with open(_CONFIG_PATH, "r") as f:
-            return {**_DEFAULTS, **json.load(f)}
+        try:
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {**_DEFAULTS, **data}
+        except (OSError, json.JSONDecodeError, ValueError, TypeError):
+            return dict(_DEFAULTS)
     return dict(_DEFAULTS)
 
 
 def save(cfg: dict):
     os.makedirs(os.path.dirname(_CONFIG_PATH), exist_ok=True)
-    with open(_CONFIG_PATH, "w") as f:
+    with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
 
 
 def is_calibrated() -> bool:
-    return load().get("px_per_cm") is not None
+    return is_valid_positive_number(load().get("px_per_cm"))

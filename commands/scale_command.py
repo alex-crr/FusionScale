@@ -14,6 +14,8 @@ _cg_group = None
 _hidden_occurrences = []
 _hidden_bodies = []
 _saved_camera = None
+_calibration_viewport_width = None
+_calibration_design = None
 
 COMMAND_ID = branch_info.scoped_id("FusionScale_ScaleView", _ADDIN_DIR)
 COMMAND_NAME = branch_info.label("1:1 Scale", _ADDIN_DIR)
@@ -27,9 +29,10 @@ RECALIBRATE_NAME = branch_info.label("Recalibrate Scale", _ADDIN_DIR)
 RECALIBRATE_TOOLTIP = "Redo the screen calibration for 1:1 scale."
 
 
-# ---------------------------------------------------------------------------
-# Scale command — calibrate on first use, instant 1:1 after
-# ---------------------------------------------------------------------------
+def cleanup():
+    _handlers.clear()
+
+
 class CommandCreatedHandler(adsk.core.CommandCreatedEventHandler):
     def notify(self, args: adsk.core.CommandCreatedEventArgs):
         try:
@@ -54,14 +57,11 @@ class CommandCreatedHandler(adsk.core.CommandCreatedEventHandler):
             _show_calibration_view(app, design, cfg)
             _setup_calibration_inputs(cmd, cfg)
 
-        except:
+        except Exception:
             app = adsk.core.Application.get()
             app.userInterface.messageBox(traceback.format_exc())
 
 
-# ---------------------------------------------------------------------------
-# Recalibrate command — always shows calibration dialog
-# ---------------------------------------------------------------------------
 class RecalibrateCreatedHandler(adsk.core.CommandCreatedEventHandler):
     def notify(self, args: adsk.core.CommandCreatedEventArgs):
         try:
@@ -80,15 +80,13 @@ class RecalibrateCreatedHandler(adsk.core.CommandCreatedEventHandler):
             _show_calibration_view(app, design, cfg)
             _setup_calibration_inputs(cmd, cfg)
 
-        except:
+        except Exception:
             app = adsk.core.Application.get()
             app.userInterface.messageBox(traceback.format_exc())
 
 
-# ---------------------------------------------------------------------------
-# Shared calibration dialog setup
-# ---------------------------------------------------------------------------
 def _setup_calibration_inputs(cmd, cfg):
+    _handlers.clear()
     inputs = cmd.commandInputs
     ref_len_mm = cfg["reference_length_mm"]
 
@@ -120,9 +118,6 @@ def _setup_calibration_inputs(cmd, cfg):
     _handlers.append(on_destroy)
 
 
-# ---------------------------------------------------------------------------
-# Input validation — reject non-numeric, zero, negative
-# ---------------------------------------------------------------------------
 class ValidateInputHandler(adsk.core.ValidateInputsEventHandler):
     def notify(self, args: adsk.core.ValidateInputsEventArgs):
         try:
@@ -133,18 +128,11 @@ class ValidateInputHandler(adsk.core.ValidateInputsEventHandler):
                 return
 
             text = adsk.core.StringValueCommandInput.cast(measured_input).value
-            try:
-                val = float(text)
-                args.areInputsValid = val > 0
-            except ValueError:
-                args.areInputsValid = False
-        except:
+            args.areInputsValid = config.parse_positive_mm(text) is not None
+        except Exception:
             args.areInputsValid = False
 
 
-# ---------------------------------------------------------------------------
-# Execute — compute px_per_cm and apply scale
-# ---------------------------------------------------------------------------
 class CalibrateExecuteHandler(adsk.core.CommandEventHandler):
     def notify(self, args: adsk.core.CommandEventArgs):
         try:
@@ -154,12 +142,15 @@ class CalibrateExecuteHandler(adsk.core.CommandEventHandler):
             measured_input = adsk.core.StringValueCommandInput.cast(
                 inputs.itemById("measured_length")
             )
-            measured_mm = float(measured_input.value)
+            measured_mm = config.parse_positive_mm(measured_input.value)
+            if measured_mm is None:
+                return
 
             cfg = config.load()
             viewport = app.activeViewport
+            width_px = _calibration_viewport_width or viewport.width
             cfg["px_per_cm"] = camera.compute_px_per_cm(
-                viewport.width, cfg["reference_length_mm"], measured_mm
+                width_px, cfg["reference_length_mm"], measured_mm
             )
             config.save(cfg)
 
@@ -167,35 +158,33 @@ class CalibrateExecuteHandler(adsk.core.CommandEventHandler):
 
             camera.apply_1to1_scale(viewport, cfg["px_per_cm"])
 
-        except:
+        except Exception:
             app = adsk.core.Application.get()
             app.userInterface.messageBox(traceback.format_exc())
 
 
-# ---------------------------------------------------------------------------
-# Destroy — clean up calibration graphics if dialog is cancelled
-# ---------------------------------------------------------------------------
 class CommandDestroyHandler(adsk.core.CommandEventHandler):
     def notify(self, args: adsk.core.CommandEventArgs):
         try:
             app = adsk.core.Application.get()
             _restore_view(app)
-        except:
+        except Exception:
             pass
+        finally:
+            _handlers.clear()
 
 
-# ---------------------------------------------------------------------------
-# Calibration view helpers
-# ---------------------------------------------------------------------------
 def _show_calibration_view(app, design, cfg):
     global _cg_group, _hidden_occurrences, _hidden_bodies, _saved_camera
+    global _calibration_viewport_width, _calibration_design
 
     root = design.rootComponent
     viewport = app.activeViewport
 
     _saved_camera = viewport.camera
+    _calibration_viewport_width = viewport.width
+    _calibration_design = design
 
-    # Hide all visible geometry
     _hidden_occurrences = []
     for i in range(root.allOccurrences.count):
         occ = root.allOccurrences.item(i)
@@ -210,7 +199,6 @@ def _show_calibration_view(app, design, cfg):
             body.isLightBulbOn = False
             _hidden_bodies.append(body)
 
-    # Draw reference line with custom graphics
     ref_len_cm = cfg["reference_length_mm"] / 10.0
     half = ref_len_cm / 2.0
 
@@ -220,7 +208,6 @@ def _show_calibration_view(app, design, cfg):
         adsk.core.Color.create(220, 40, 40, 255)
     )
 
-    # Main horizontal line
     coords = adsk.fusion.CustomGraphicsCoordinates.create(
         [-half, 0, 0, half, 0, 0]
     )
@@ -228,7 +215,6 @@ def _show_calibration_view(app, design, cfg):
     line.color = red
     line.weight = 5.0
 
-    # End tick marks
     tick = 0.4
     tick_coords = adsk.fusion.CustomGraphicsCoordinates.create(
         [-half, -tick, 0, -half, tick, 0, half, -tick, 0, half, tick, 0]
@@ -237,7 +223,6 @@ def _show_calibration_view(app, design, cfg):
     ticks.color = red
     ticks.weight = 4.0
 
-    # Label
     transform = adsk.core.Matrix3D.create()
     transform.translation = adsk.core.Vector3D.create(-1.2, -1.2, 0)
     text = _cg_group.addText(
@@ -245,7 +230,6 @@ def _show_calibration_view(app, design, cfg):
     )
     text.color = red
 
-    # Set camera: top-down orthographic centered on origin
     cam = viewport.camera
     cam.cameraType = adsk.core.CameraTypes.OrthographicCameraType
     cam.isSmoothTransition = False
@@ -262,30 +246,31 @@ def _show_calibration_view(app, design, cfg):
 
 def _restore_view(app):
     global _cg_group, _hidden_occurrences, _hidden_bodies, _saved_camera
+    global _calibration_viewport_width, _calibration_design
 
-    design = adsk.fusion.Design.cast(app.activeProduct)
-    if not design:
+    if not (_cg_group or _hidden_occurrences or _hidden_bodies or _saved_camera):
+        _calibration_viewport_width = None
+        _calibration_design = None
         return
-    root = design.rootComponent
 
     if _cg_group:
         try:
             _cg_group.deleteMe()
-        except:
+        except Exception:
             pass
         _cg_group = None
 
     for occ in _hidden_occurrences:
         try:
             occ.isLightBulbOn = True
-        except:
+        except Exception:
             pass
     _hidden_occurrences = []
 
     for body in _hidden_bodies:
         try:
             body.isLightBulbOn = True
-        except:
+        except Exception:
             pass
     _hidden_bodies = []
 
@@ -294,8 +279,14 @@ def _restore_view(app):
             viewport = app.activeViewport
             _saved_camera.isSmoothTransition = False
             viewport.camera = _saved_camera
-        except:
+        except Exception:
             pass
         _saved_camera = None
 
-    app.activeViewport.refresh()
+    _calibration_viewport_width = None
+    _calibration_design = None
+
+    try:
+        app.activeViewport.refresh()
+    except Exception:
+        pass

@@ -20,7 +20,6 @@ class TestConfig(unittest.TestCase):
                 self.assertTrue(config.is_calibrated())
                 self.assertAlmostEqual(config.load()["px_per_cm"], 42.5)
 
-    @unittest.expectedFailure
     def test_corrupt_json_falls_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "config.json")
@@ -30,7 +29,6 @@ class TestConfig(unittest.TestCase):
                 self.assertEqual(config.load(), config._DEFAULTS)
                 self.assertFalse(config.is_calibrated())
 
-    @unittest.expectedFailure
     def test_is_calibrated_rejects_invalid_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "config.json")
@@ -38,6 +36,12 @@ class TestConfig(unittest.TestCase):
                 for bad in (0, 0.0, -10.0, float("inf"), float("nan"), True, "50"):
                     config.save({"px_per_cm": bad, "reference_length_mm": 50.0})
                     self.assertFalse(config.is_calibrated(), repr(bad))
+
+    def test_parse_positive_mm(self):
+        self.assertAlmostEqual(config.parse_positive_mm("50"), 50.0)
+        self.assertAlmostEqual(config.parse_positive_mm(" 50.5 "), 50.5)
+        for bad in ("0", "-5", "inf", "-inf", "nan", "abc", "", None):
+            self.assertIsNone(config.parse_positive_mm(bad), repr(bad))
 
 
 if __name__ == "__main__":

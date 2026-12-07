@@ -12,6 +12,7 @@ from .commands.scale_command import (
     RECALIBRATE_NAME,
     RECALIBRATE_TOOLTIP,
     RecalibrateCreatedHandler,
+    cleanup as cleanup_scale_handlers,
 )
 
 _app = None
@@ -57,7 +58,7 @@ def run(context):
                 ctrl.isPromoted = True
                 ctrl.isPromotedByDefault = True
 
-    except:
+    except Exception:
         if _ui:
             _ui.messageBox(traceback.format_exc())
 
@@ -83,6 +84,8 @@ def stop(context):
                     ctrl = panel.controls.itemById(cmd_id)
                     if ctrl:
                         ctrl.deleteMe()
-    except:
+        cleanup_scale_handlers()
+        _handlers.clear()
+    except Exception:
         if _ui:
             _ui.messageBox(traceback.format_exc())
