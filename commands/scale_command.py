@@ -4,9 +4,10 @@ import traceback
 
 import os
 
-from ..lib import config, camera
+from ..lib import branch_info, config, camera
 
-_HELP_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "help.html")
+_ADDIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_HELP_FILE = os.path.join(_ADDIN_DIR, "help.html")
 
 _handlers = []
 _cg_group = None
@@ -14,15 +15,15 @@ _hidden_occurrences = []
 _hidden_bodies = []
 _saved_camera = None
 
-COMMAND_ID = "FusionScale_ScaleView"
-COMMAND_NAME = "1:1 Scale"
+COMMAND_ID = branch_info.scoped_id("FusionScale_ScaleView", _ADDIN_DIR)
+COMMAND_NAME = branch_info.label("1:1 Scale", _ADDIN_DIR)
 COMMAND_TOOLTIP = (
     "Scale viewport to real-life 1:1 dimensions.\n"
     "First use requires calibration."
 )
 
-RECALIBRATE_ID = "FusionScale_Recalibrate"
-RECALIBRATE_NAME = "Recalibrate Scale"
+RECALIBRATE_ID = branch_info.scoped_id("FusionScale_Recalibrate", _ADDIN_DIR)
+RECALIBRATE_NAME = branch_info.label("Recalibrate Scale", _ADDIN_DIR)
 RECALIBRATE_TOOLTIP = "Redo the screen calibration for 1:1 scale."
 
 
